@@ -22,6 +22,23 @@ export async function extractCareEntry(residentId: string, rawText: string) {
   return data.data;
 }
 
+export async function transcribeCareEntry(residentId: string, uri: string) {
+  const extension = uri.split('.').pop()?.toLowerCase() || 'm4a';
+  const type = extension === 'wav' ? 'audio/wav' : 'audio/mp4';
+  const form = new FormData();
+  form.append(
+    'audio',
+    { uri, name: `voice-update.${extension}`, type } as unknown as Blob,
+  );
+  const { data } = await careHomeApiClient.post<
+    ApiSuccessEnvelope<{ text: string; model: string }>
+  >(`${careEntriesPath(residentId)}/transcribe`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 90_000,
+  });
+  return data.data;
+}
+
 export async function createCareEntry(
   residentId: string,
   payload: CreateCareEntryPayload,

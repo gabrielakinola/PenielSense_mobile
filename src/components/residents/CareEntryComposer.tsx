@@ -12,6 +12,7 @@ import NetInfo from "@react-native-community/netinfo";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react-native";
 import { PenielAiIcon } from "@/src/components/brand/PenielAiIcon";
+import { VoiceDraftButton } from "@/src/components/voice/VoiceDraftButton";
 import { normalizeApiError } from "@/src/lib/api-client";
 import { useThemeColors } from "@/src/hooks/use-theme-colors";
 import { useResolvedTheme } from "@/src/theme/theme-provider";
@@ -22,6 +23,7 @@ import { MIN_TOUCH_TARGET } from "@/src/constants/app";
 import {
   createCareEntry,
   extractCareEntry,
+  transcribeCareEntry,
   updateCareEntry,
 } from "@/src/services/care-entries.api";
 import {
@@ -286,6 +288,24 @@ export function CareEntryComposer({
             maxLength={4000}
             style={inputStyle}
           />
+          {online ? (
+            <VoiceDraftButton
+              disabled={extractMutation.isPending}
+              onRecording={async (uri) => {
+                try {
+                  const result = await transcribeCareEntry(residentId, uri);
+                  setRawText((current) =>
+                    [current.trim(), result.text].filter(Boolean).join(" "),
+                  );
+                  setFormError(null);
+                } catch (error) {
+                  const message = normalizeApiError(error);
+                  setFormError(message);
+                  throw new Error(message);
+                }
+              }}
+            />
+          ) : null}
           {online ? (
             <PrimaryAction
               label="Extract"

@@ -45,7 +45,15 @@
         {
           "useSQLCipher": true
         }
-      ]
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow Peniel Care to use the microphone to create an editable care-record draft.",
+          "enableBackgroundRecording": false
+        }
+      ],
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": true
