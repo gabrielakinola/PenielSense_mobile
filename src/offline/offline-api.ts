@@ -1,24 +1,23 @@
-import NetInfo from '@react-native-community/netinfo';
-import * as Crypto from 'expo-crypto';
-import { AxiosError } from 'axios';
-import { useAuthStore } from '@/src/stores/auth-store';
+import NetInfo from "@react-native-community/netinfo";
+import * as Crypto from "expo-crypto";
+import { AxiosError } from "axios";
 import {
   enqueueOfflineMutation,
   readOfflineCache,
   writeOfflineCache,
   type OfflineMutation,
-} from './offline-db';
-
-function ownerId() {
-  return useAuthStore.getState().user?.id ?? 'signed-out';
-}
+} from "./offline-db";
+import { currentOfflineOwnerScope } from "./offline-owner";
 
 export function isOfflineError(error: unknown) {
   return error instanceof AxiosError && !error.response;
 }
 
-export async function cachedOnlineFirst<T>(cacheKey: string, fetcher: () => Promise<T>) {
-  const owner = ownerId();
+export async function cachedOnlineFirst<T>(
+  cacheKey: string,
+  fetcher: () => Promise<T>,
+) {
+  const owner = currentOfflineOwnerScope();
   const network = await NetInfo.fetch();
   if (network.isConnected !== false && network.isInternetReachable !== false) {
     try {
@@ -31,19 +30,22 @@ export async function cachedOnlineFirst<T>(cacheKey: string, fetcher: () => Prom
   }
   const cached = await readOfflineCache<T>(owner, cacheKey);
   if (cached !== null) return cached;
-  throw new Error('No offline copy is available yet. Connect once to download this record.');
+  throw new Error(
+    "No offline copy is available yet. Connect once to download this record.",
+  );
 }
 
 export async function queueWhenOffline(
-  method: OfflineMutation['method'],
+  method: OfflineMutation["method"],
   url: string,
   payload: unknown,
   sender: (payload: unknown, requestId: string) => Promise<void>,
 ) {
   const requestId = Crypto.randomUUID();
-  const requestPayload = payload && typeof payload === 'object' && !Array.isArray(payload)
-    ? { ...(payload as Record<string, unknown>), clientRequestId: requestId }
-    : payload;
+  const requestPayload =
+    payload && typeof payload === "object" && !Array.isArray(payload)
+      ? { ...(payload as Record<string, unknown>), clientRequestId: requestId }
+      : payload;
   const network = await NetInfo.fetch();
   if (network.isConnected !== false && network.isInternetReachable !== false) {
     try {
@@ -53,6 +55,12 @@ export async function queueWhenOffline(
       if (!isOfflineError(error)) throw error;
     }
   }
-  await enqueueOfflineMutation(requestId, ownerId(), method, url, requestPayload);
+  await enqueueOfflineMutation(
+    requestId,
+    currentOfflineOwnerScope(),
+    method,
+    url,
+    requestPayload,
+  );
   return { queued: true, id: requestId };
 }

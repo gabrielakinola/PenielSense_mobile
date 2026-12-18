@@ -11,6 +11,7 @@ import {
   View,
 } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import {
   CalendarDays,
   ChevronLeft,
@@ -57,6 +58,8 @@ const shiftDate = (value: string, days: number) => {
 export default function MedicationScreen() {
   const colors = useThemeColors();
   const qc = useQueryClient();
+  const router = useRouter();
+  const { residentId } = useLocalSearchParams<{ residentId?: string }>();
   const userId = useAuthStore((s) => s.user?.id);
   const [selected, setSelected] = useState<MedicationSlot | null>(null);
   const [slotChoices, setSlotChoices] = useState<MedicationSlot[]>([]);
@@ -91,6 +94,7 @@ export default function MedicationScreen() {
       ...(rounds.data?.prnOrders.map((x) => x.residentId) ?? []),
     ]);
     return [...ids]
+      .filter((id) => !residentId || id === residentId)
       .map((id) => ({
         resident: residents.data?.find((x) => x.id === id),
         id,
@@ -108,7 +112,8 @@ export default function MedicationScreen() {
               { numeric: true },
             ),
       );
-  }, [rounds.data, residents.data, sortBy]);
+  }, [residentId, rounds.data, residents.data, sortBy]);
+  const selectedResident = residents.data?.find((x) => x.id === residentId);
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <ScreenHeader title="Medication round" />
@@ -122,10 +127,26 @@ export default function MedicationScreen() {
           ListHeaderComponent={
             <View style={{ marginBottom: 14 }}>
               <Text style={{ ...typography.title, color: colors.text }}>
-                {selectedDate === dateKey()
-                  ? "Today’s rounds"
-                  : `Medication rounds · ${parseDateKey(selectedDate).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}`}
+                {residentId
+                  ? `${selectedResident?.preferredName || selectedResident?.fullName || "Resident"}’s medication`
+                  : selectedDate === dateKey()
+                    ? "Today’s rounds"
+                    : `Medication rounds · ${parseDateKey(selectedDate).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}`}
               </Text>
+              {residentId ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Show medication rounds for all residents"
+                  onPress={() => router.replace("/(tabs)/medications")}
+                  style={{ alignSelf: "flex-start", marginTop: 8 }}
+                >
+                  <Text
+                    style={{ ...typography.bodyMedium, color: colors.primary }}
+                  >
+                    Show all residents
+                  </Text>
+                </Pressable>
+              ) : null}
               <View
                 style={{
                   flexDirection: "row",
@@ -256,7 +277,9 @@ export default function MedicationScreen() {
             />
           )}
           ListFooterComponent={
-            rounds.data?.prnOrders.length ? (
+            rounds.data?.prnOrders.some(
+              (order) => !residentId || order.residentId === residentId,
+            ) ? (
               <View style={{ marginTop: 6 }}>
                 <Text
                   style={{
@@ -267,54 +290,58 @@ export default function MedicationScreen() {
                 >
                   PRN medicines
                 </Text>
-                {rounds.data.prnOrders.map((o) => (
-                  <Card key={o._id} style={{ marginBottom: 10 }}>
-                    <Text
-                      style={{ ...typography.bodyMedium, color: colors.text }}
-                    >
-                      {names.get(o.residentId) ?? "Resident"} · {o.medicineName}{" "}
-                      {o.dose}
-                    </Text>
-                    <Text
-                      style={{
-                        ...typography.caption,
-                        color: colors.secondary,
-                        marginTop: 4,
-                      }}
-                    >
-                      {o.prnProtocol}
-                    </Text>
-                    <Pressable
-                      onPress={() => {
-                        const now = new Date().toISOString();
-                        setSelected({
-                          order: o,
-                          scheduledAt: now,
-                          slotKey: `${o._id}:prn:${Date.now()}-${userId}`,
-                          administration: null,
-                        });
-                      }}
-                      style={{
-                        marginTop: 10,
-                        minHeight: 44,
-                        borderRadius: radius.md,
-                        borderWidth: 1,
-                        borderColor: colors.primary,
-                        alignItems: "center",
-                        justifyContent: "center",
-                      }}
-                    >
+                {rounds.data.prnOrders
+                  .filter(
+                    (order) => !residentId || order.residentId === residentId,
+                  )
+                  .map((o) => (
+                    <Card key={o._id} style={{ marginBottom: 10 }}>
+                      <Text
+                        style={{ ...typography.bodyMedium, color: colors.text }}
+                      >
+                        {names.get(o.residentId) ?? "Resident"} ·{" "}
+                        {o.medicineName} {o.dose}
+                      </Text>
                       <Text
                         style={{
-                          ...typography.bodyMedium,
-                          color: colors.primary,
+                          ...typography.caption,
+                          color: colors.secondary,
+                          marginTop: 4,
                         }}
                       >
-                        Record PRN administration
+                        {o.prnProtocol}
                       </Text>
-                    </Pressable>
-                  </Card>
-                ))}
+                      <Pressable
+                        onPress={() => {
+                          const now = new Date().toISOString();
+                          setSelected({
+                            order: o,
+                            scheduledAt: now,
+                            slotKey: `${o._id}:prn:${Date.now()}-${userId}`,
+                            administration: null,
+                          });
+                        }}
+                        style={{
+                          marginTop: 10,
+                          minHeight: 44,
+                          borderRadius: radius.md,
+                          borderWidth: 1,
+                          borderColor: colors.primary,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <Text
+                          style={{
+                            ...typography.bodyMedium,
+                            color: colors.primary,
+                          }}
+                        >
+                          Record PRN administration
+                        </Text>
+                      </Pressable>
+                    </Card>
+                  ))}
               </View>
             ) : null
           }
