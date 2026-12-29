@@ -47,6 +47,7 @@ export async function recordMedicationAdministration(
     reason?: string;
     note?: string;
     witnessUserId?: string;
+    expectedOrderVersion?: number;
     stockBefore?: number;
     quantityUsed?: number;
     stockAfter?: number;
@@ -66,4 +67,32 @@ export async function reviewPrnEffectiveness(
     ApiSuccessEnvelope<MedicationAdministration>
   >(`${base}/administrations/${id}/effectiveness`, { effectiveness });
   return data.data;
+}
+
+export type WitnessStatus={id:string;status:"PENDING"|"ACCEPTED"|"DECLINED"|"CANCELLED"|"USED";expiresAt:string};
+export type WitnessRow={id:string;requesterName:string;residentId:string;expiresAt:string;
+  review:{resident:string;medicine:string;dose:string;outcome:string;[k:string]:unknown}};
+export type WitnessOption={id:string;firstName:string;lastName:string};
+export async function witnessOptions(){
+  return (await careHomeApiClient.get<ApiSuccessEnvelope<WitnessOption[]>>(base+"/witnesses")).data.data;
+}
+export async function inviteWitness(order:string,body:Parameters<typeof recordMedicationAdministration>[1]){
+  return (await careHomeApiClient.post<ApiSuccessEnvelope<WitnessStatus>>(base+"/orders/"+order+"/witness-requests",body)).data.data;
+}
+export async function witnessInbox(){
+  return (await careHomeApiClient.get<ApiSuccessEnvelope<WitnessRow[]>>(base+"/witness-requests")).data.data;
+}
+export async function witnessStatus(id:string){
+  return (await careHomeApiClient.get<ApiSuccessEnvelope<WitnessStatus>>(base+"/witness-requests/"+id)).data.data;
+}
+export async function witnessDecision(id:string,decision:"ACCEPT"|"DECLINE"|"CANCEL"){
+  return (await careHomeApiClient.patch<ApiSuccessEnvelope<Pick<WitnessStatus,"id"|"status">>>(base+"/witness-requests/"+id,{decision})).data.data;
+}
+
+export type OutgoingWitness=WitnessRow & WitnessStatus & {witnessName:string};
+export async function outgoingWitnesses(){
+  return (await careHomeApiClient.get<ApiSuccessEnvelope<OutgoingWitness[]>>(base+"/outgoing-witness-requests")).data.data;
+}
+export async function signWitnessed(id:string){
+  return (await careHomeApiClient.post<ApiSuccessEnvelope<MedicationAdministration>>(base+"/witness-requests/"+id+"/sign",{})).data.data;
 }

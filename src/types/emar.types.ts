@@ -1,6 +1,7 @@
 export type MedicationOutcome =
   "GIVEN" | "REFUSED" | "OMITTED" | "NOT_AVAILABLE" | "DESTROYED" | "PRN_GIVEN";
 export interface MedicationOrder {
+  version:number;
   _id: string;
   residentId: string;
   medicineName: string;

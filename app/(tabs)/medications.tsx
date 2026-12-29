@@ -1,3 +1,5 @@
+import { WitnessPanel } from "@/src/components/WitnessPanel";
+import {inviteWitness} from "@/src/services/emar.api";
 import { useMemo, useState } from "react";
 import {
   Alert,
@@ -126,6 +128,7 @@ export default function MedicationScreen() {
           onRefresh={() => rounds.refetch()}
           ListHeaderComponent={
             <View style={{ marginBottom: 14 }}>
+              {userId && <WitnessPanel key={userId} actor={userId}/>}
               <Text style={{ ...typography.title, color: colors.text }}>
                 {residentId
                   ? `${selectedResident?.preferredName || selectedResident?.fullName || "Resident"}’s medication`
@@ -350,6 +353,7 @@ export default function MedicationScreen() {
       {selected ? (
         <OutcomeModal
           slot={selected}
+          residentName={names.get(selected.order.residentId)??""}
           witnesses={(witnesses.data ?? []).filter((x) => x.id !== userId)}
           close={() => setSelected(null)}
           saved={async () => {
@@ -610,11 +614,13 @@ function RoundSlotPicker({
 }
 
 function OutcomeModal({
+  residentName,
   slot,
   witnesses,
   close,
   saved,
 }: {
+  residentName:string;
   slot: MedicationSlot;
   witnesses: Array<{ id: string; firstName: string; lastName: string }>;
   close: () => void;
@@ -624,21 +630,15 @@ function OutcomeModal({
   const [outcome, setOutcome] = useState<MedicationOutcome>(
     slot.order.prn ? "PRN_GIVEN" : "GIVEN",
   );
-  const [reason, setReason] = useState(
-    slot.order.prn ? "Administered in line with PRN protocol" : "",
-  );
+  const [reason,setReason]=useState("");
+  const [chosen,choose]=useState(false);
   const [note, setNote] = useState("");
   const [witness, setWitness] = useState("");
   const [stockBeforeInput, setStockBeforeInput] = useState("");
-  const [quantityInput, setQuantityInput] = useState("1");
+  const [quantityInput, setQuantityInput] = useState("");
   const [stockAfterInput, setStockAfterInput] = useState("");
-  const [actualTime, setActualTime] = useState(() =>
-    new Date().toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    }),
-  );
+  const [actualDate,setActualDate]=useState(()=>dateKey(new Date(slot.scheduledAt)));
+  const [actualTime,setActualTime]=useState("");
   const [applicationMark, setApplicationMark] =
     useState<BodyMapMarkValue | null>(null);
   const [bodyView, setBodyView] = useState<"FRONT" | "BACK">("FRONT");
@@ -678,42 +678,39 @@ function OutcomeModal({
     .slice(0, 5);
   const administeredAt = () => {
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(actualTime)) return undefined;
-    const scheduledDay = new Date(slot.scheduledAt);
-    const [hours, minutes] = actualTime.split(":").map(Number);
-    return new Date(
-      scheduledDay.getFullYear(),
-      scheduledDay.getMonth(),
-      scheduledDay.getDate(),
-      hours,
-      minutes,
-    ).toISOString();
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(actualDate))return undefined;
+    const event=new Date(actualDate+"T"+actualTime+":00");
+    if(!Number.isFinite(event.getTime()) || dateKey(event)!==actualDate || event.getHours()!==Number(actualTime.slice(0,2)) ||
+      event.getTime()>Date.now()+300000)return undefined;
+    return event.toISOString();
   };
-  const mutation = useMutation({
-    mutationFn: () =>
-      recordMedicationAdministration(slot.order._id, {
-        slotKey: slot.slotKey,
-        scheduledAt: slot.scheduledAt,
-        administeredAt: administeredAt(),
-        outcome,
-        reason,
-        note,
-        witnessUserId: witness || undefined,
-        stockBefore: stockBeforeNumber,
-        quantityUsed,
-        stockAfter: stockAfterNumber,
-        applicationSite: applicationMark
-          ? {
-              view: applicationMark.view,
-              x: applicationMark.x,
-              y: applicationMark.y,
-              label: "Application site",
-            }
-          : undefined,
-      }),
-    onSuccess: saved,
-    onError: (e) =>
-      Alert.alert("Could not save medication record", normalizeApiError(e)),
-  });
+  const body={
+    slotKey:slot.slotKey,scheduledAt:slot.scheduledAt,administeredAt:administeredAt(),outcome,reason,note,
+    witnessUserId:slot.order.controlledDrug?witness:undefined,expectedOrderVersion:slot.order.version,
+    stockBefore:stockBeforeNumber,quantityUsed,stockAfter:stockAfterNumber,
+    applicationSite:topical && (outcome==="GIVEN" || outcome==="PRN_GIVEN") && applicationMark?
+      {view:applicationMark.view,x:applicationMark.x,y:applicationMark.y,label:"Application site"}:undefined,
+  };
+  const controlled=slot.order.controlledDrug;
+  const person=witnesses.find(x=>x.id===witness);
+  const summary=[residentName+" · "+slot.order.residentId.slice(-6),slot.order.medicineName+" · "+slot.order.dose+" · "+slot.order.route,
+    "Scheduled "+slot.scheduledAt,"Event "+body.administeredAt,outcome,reason,note,
+    "Before "+stockBeforeInput+" · used "+quantityUsed+" · after "+stockAfterInput,
+    body.applicationSite?JSON.stringify(body.applicationSite):"",
+    person?"Witness "+person.firstName+" "+person.lastName+" · "+person.id.slice(-6):""].filter(Boolean).join("\n");
+  const mutation=useMutation({networkMode:"always",retry:false,mutationFn:async()=>{
+    if(controlled){
+      const r=await inviteWitness(slot.order._id,body);
+      if(!r.id || r.status!=="PENDING")throw new Error("Unverified request");
+      Alert.alert("Witness requested","No MAR entry saved. Return to Witness checks to review and sign after acceptance.");
+    } else {
+      const row=await recordMedicationAdministration(slot.order._id,body);
+      if(!row._id || row.orderId!==slot.order._id || row.slotKey!==body.slotKey || row.outcome!==body.outcome)
+        throw new Error("Check history before retrying");
+    }
+  },onSuccess:saved,onError:()=>Alert.alert("Could not verify submission","Check connection, witness requests and MAR history before retrying. This action is not queued.")});
+  const confirm=()=>Alert.alert(controlled?"Send to this witness?":"Sign my MAR entry?",summary,[
+    {text:"Cancel",style:"cancel"},{text:controlled?"Send request":"Sign entry",onPress:()=>mutation.mutate()}]);
   return (
     <Modal transparent animationType="slide" onRequestClose={close}>
       <View
@@ -742,8 +739,8 @@ function OutcomeModal({
               marginTop: 3,
             }}
           >
-            Scheduled {slot.scheduledAt.slice(11, 16)}. This creates a permanent
-            MAR record.
+            {residentName} · {slot.order.residentId.slice(-6)} · Scheduled {new Date(slot.scheduledAt).toLocaleString()}
+            {controlled?" · Independent witness required. Signing follows acceptance.":" · Signing creates a permanent record."}
           </Text>
           <Text
             style={{
@@ -752,7 +749,12 @@ function OutcomeModal({
               marginTop: 14,
             }}
           >
-            TIME ACTUALLY GIVEN (24-HOUR)
+            ACTUAL EVENT DATE AND TIME (DEVICE LOCAL)
+          </Text>
+          <TextInput value={actualDate} onChangeText={setActualDate} accessibilityLabel="Event date"
+            placeholder="YYYY-MM-DD" placeholderTextColor={colors.secondary}
+            style={{marginTop:6,borderWidth:1,borderColor:colors.border,borderRadius:radius.md,padding:12,color:colors.text}}/>
+          <Text style={{...typography.caption,color:colors.secondary}}>24-hour time
           </Text>
           <TextInput
             value={actualTime}
@@ -935,6 +937,9 @@ function OutcomeModal({
               >
                 {slot.order.prnProtocol}
               </Text>
+              <Pressable onPress={()=>choose(true)} style={{padding:14}}>
+                <Text style={{color:colors.primary}}>{chosen?"PRN given selected":"Select PRN given"}</Text>
+              </Pressable>
             </View>
           ) : (
             <View
@@ -956,22 +961,22 @@ function OutcomeModal({
               ).map((x) => (
                 <Pressable
                   key={x}
-                  onPress={() => setOutcome(x)}
+                  onPress={() => {choose(true);setOutcome(x);}}
                   style={{
                     paddingHorizontal: 12,
                     minHeight: 42,
                     justifyContent: "center",
                     borderRadius: radius.md,
                     borderWidth: 1,
-                    borderColor: outcome === x ? colors.primary : colors.border,
+                    borderColor: chosen && outcome === x ? colors.primary : colors.border,
                     backgroundColor:
-                      outcome === x ? colors.surfaceElevated : "transparent",
+                      chosen && outcome === x ? colors.surfaceElevated : "transparent",
                   }}
                 >
                   <Text
                     style={{
                       ...typography.label,
-                      color: outcome === x ? colors.primary : colors.text,
+                      color: chosen && outcome === x ? colors.primary : colors.text,
                     }}
                   >
                     {x.replace("_", " ")}
@@ -980,7 +985,7 @@ function OutcomeModal({
               ))}
             </View>
           )}
-          {!slot.order.prn && outcome !== "GIVEN" ? (
+          {outcome !== "GIVEN" ? (
             <TextInput
               placeholder="Reason (required)"
               placeholderTextColor={colors.secondary}
@@ -1186,8 +1191,11 @@ function OutcomeModal({
             </Pressable>
             <Pressable
               disabled={
-                mutation.isPending ||
-                (!slot.order.prn && outcome !== "GIVEN" && !reason.trim()) ||
+                mutation.isPending || !chosen || !residentName || !stock.isSuccess || stock.isFetching ||
+                !Number.isInteger(slot.order.version) || (controlled && !person) ||
+                ![stockBeforeInput,stockAfterInput,...(removesStock?[quantityInput]:[])].every(x=>/^\d+(?:\.\d+)?$/.test(x.trim()) && Number.isFinite(Number(x))) ||
+                (removesStock && quantityUsed<=0) ||
+                (outcome !== "GIVEN" && !reason.trim()) ||
                 !administeredAt() ||
                 stockBeforeNumber === undefined ||
                 Number.isNaN(stockBeforeNumber) ||
@@ -1204,7 +1212,7 @@ function OutcomeModal({
                   !applicationMark) ||
                 (slot.order.controlledDrug && !witness)
               }
-              onPress={() => mutation.mutate()}
+              onPress={confirm}
               style={{
                 flex: 2,
                 minHeight: 48,
@@ -1216,7 +1224,7 @@ function OutcomeModal({
               }}
             >
               <Text style={{ ...typography.bodyMedium, color: "#FFF" }}>
-                Confirm MAR record
+                {controlled?"Request witness":"Review and sign"}
               </Text>
             </Pressable>
           </View>
